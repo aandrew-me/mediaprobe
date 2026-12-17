@@ -16,7 +16,6 @@ on:
           - macos
           - linux-x86_64
           - linux-arm64
-          - freebsd
       create_release:
         description: "Create a draft GitHub Release with built installers"
         type: boolean
@@ -165,46 +164,9 @@ jobs:
             dist/*.deb
             dist/*.tar.gz
 
-  freebsd:
-    name: FreeBSD (x86_64)
-    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'freebsd'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Build and test inside FreeBSD VM
-        uses: vmactions/freebsd-vm@v1
-        with:
-          release: "14.4"
-          usesh: true
-          sync: rsync
-          copyback: true
-          prepare: |
-            pkg install -y rust pkgconf libxcb libxkbcommon wayland vulkan-loader vulkan-headers fontconfig freetype2 gtk3
-          run: |
-            rustc --version
-            cargo --version
-            cargo test --locked
-            rm -rf target/debug
-            cargo build --release --locked
-            mkdir -p dist/freebsd_pkg/bin dist/freebsd_pkg/share/applications dist/freebsd_pkg/share/icons/hicolor/scalable/apps dist/freebsd_pkg/share/icons/hicolor/256x256/apps
-            cp target/release/mediaprobe dist/freebsd_pkg/bin/mediaprobe
-            chmod 755 dist/freebsd_pkg/bin/mediaprobe
-            cp packaging/linux/mediaprobe.desktop dist/freebsd_pkg/share/applications/mediaprobe.desktop
-            cp assets/icon.svg dist/freebsd_pkg/share/icons/hicolor/scalable/apps/mediaprobe.svg
-            cp assets/icon.png dist/freebsd_pkg/share/icons/hicolor/256x256/apps/mediaprobe.png
-            tar -czf dist/mediaprobe-freebsd-x86_64.tar.gz -C dist/freebsd_pkg .
-            rm -rf target dist/freebsd_pkg
-
-      - name: Upload FreeBSD artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: mediaprobe-freebsd-x86_64
-          path: dist/mediaprobe-freebsd-x86_64.tar.gz
-
   release:
     name: Create Draft GitHub Release
-    needs: [windows, macos, linux, freebsd]
+    needs: [windows, macos, linux]
     if: always() && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release)) && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
     permissions:
