@@ -19,7 +19,8 @@ strip = true
 panic = "abort"
 
 [dependencies]
-gpui = "0.2.2"
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
 symphonia = { version = "0.6.1", default-features = false, features = ["all-meta", "aac", "aiff", "alac", "caf", "flac", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 mp4 = "0.14.0"
 matroska = "0.30.1"

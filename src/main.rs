@@ -4,7 +4,7 @@ mod preview;
 mod probe;
 
 use gpui::{
-    div, img, prelude::*, px, rgb, rgba, size, AnyElement, App, AppContext, Application, AsyncApp,
+    div, img, prelude::*, px, rgb, rgba, size, AnyElement, App, AppContext, AsyncApp,
     Bounds, ClipboardItem, Context, Entity, ExternalPaths, FontWeight, Image, ImageFormat,
     ObjectFit, Window, WindowBounds, WindowOptions,
 };
@@ -1250,7 +1250,7 @@ fn main() {
     let pending_open = initial_path.clone();
     let open_target_cb = open_target.clone();
 
-    let app = Application::new();
+    let app = gpui_platform::application();
     app.on_open_urls(move |urls| {
         if let Some(path) = urls.first().and_then(|u| file_url_to_path(u)) {
             if let Some((ref view, ref mut async_cx)) = *open_target_cb.borrow_mut() {
@@ -1268,23 +1268,28 @@ fn main() {
         register_unix_fonts(cx);
         let start_file = initial_path.borrow_mut().take();
         let bounds = Bounds::centered(None, size(px(1000.0), px(740.0)), cx);
-        let window = cx
-            .open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(gpui::TitlebarOptions {
-                        title: Some(APP_NAME.into()),
-                        ..Default::default()
-                    }),
+        let task = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some(APP_NAME.into()),
                     ..Default::default()
-                },
-                |_, cx| cx.new(|_| AppState::new(start_file)),
-            )
-            .unwrap();
+                }),
+                ..Default::default()
+            },
+            |_, cx| cx.new(|_| AppState::new(start_file)),
+        );
 
-        if let Ok(view) = window.entity(cx) {
-            *open_target.borrow_mut() = Some((view, cx.to_async()));
-        }
+        // open_window is async in gpui 0.3, so register the handle once it resolves.
+        let open_target = open_target.clone();
+        cx.spawn(async move |cx| {
+            if let Ok(window) = task.await {
+                if let Ok(view) = window.entity(cx) {
+                    *open_target.borrow_mut() = Some((view, cx.clone()));
+                }
+            }
+        })
+        .detach();
 
         cx.activate(true);
     });
