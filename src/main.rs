@@ -67,7 +67,7 @@ impl AppState {
             active_tab: ActiveTab::Overview,
             copied_status: None,
             app_icon: Arc::new(Image::from_bytes(ImageFormat::Png, ICON_PNG.to_vec())),
-            dark_mode: true,
+            dark_mode: load_dark_mode(),
         };
         if let Some(p) = initial_path {
             state.load_file(&p);
@@ -334,6 +334,7 @@ impl AppState {
                                     .child(theme_icon(t, self.dark_mode))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.dark_mode = !this.dark_mode;
+                                        save_dark_mode(this.dark_mode);
                                         cx.notify();
                                     })),
                             )
@@ -993,6 +994,35 @@ fn theme_icon(t: &Theme, dark: bool) -> AnyElement {
                     .bg(rgb(t.bg_subtle)),
             )
             .into_any_element()
+    }
+}
+
+fn theme_file() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    let base = std::env::var_os("APPDATA").map(PathBuf::from);
+    #[cfg(target_os = "macos")]
+    let base = std::env::var_os("HOME")
+        .map(|h| PathBuf::from(h).join("Library").join("Application Support"));
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
+    base.map(|b| b.join("MediaProbe").join("theme"))
+}
+
+fn load_dark_mode() -> bool {
+    theme_file()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|s| s.trim() != "light")
+        .unwrap_or(true)
+}
+
+fn save_dark_mode(dark: bool) {
+    if let Some(path) = theme_file() {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, if dark { "dark" } else { "light" });
     }
 }
 
