@@ -3220,6 +3220,7 @@ version = "0.1.1"
 dependencies = [
  "embed-resource",
  "gpui",
+ "image",
  "imagesize",
  "matroska",
  "mp4",
@@ -3227,6 +3228,7 @@ dependencies = [
  "serde",
  "serde_json",
  "symphonia",
+ "windows 0.61.3",
 ]
 
 [[package]]

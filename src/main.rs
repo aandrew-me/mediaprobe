@@ -1,12 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod preview;
 mod probe;
 
 use gpui::{
-    div, img, prelude::*, px, rgb, size, AnyElement, App, AppContext, Application, AsyncApp,
-    Bounds, ClipboardItem, Context, Entity, ExternalPaths, FontWeight, Image, ImageFormat, Window,
-    WindowBounds, WindowOptions,
+    div, img, prelude::*, px, rgb, rgba, size, AnyElement, App, AppContext, Application, AsyncApp,
+    Bounds, ClipboardItem, Context, Entity, ExternalPaths, FontWeight, Image, ImageFormat,
+    ObjectFit, Window, WindowBounds, WindowOptions,
 };
+use preview::{build_preview, Preview};
 use probe::{
     format_bitrate_human, format_bytes_short, format_duration_friendly, probe_file, MediaProbe,
     StreamKind,
@@ -29,10 +31,12 @@ enum ActiveTab {
 
 struct AppState {
     current_probe: Option<MediaProbe>,
+    preview: Option<Preview>,
     error_message: Option<String>,
     active_tab: ActiveTab,
     copied_status: Option<&'static str>,
     app_icon: Arc<Image>,
+    dark_mode: bool,
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -51,13 +55,19 @@ fn register_unix_fonts(cx: &App) {
 fn register_unix_fonts(_cx: &App) {}
 
 impl AppState {
+    fn theme(&self) -> &'static Theme {
+        if self.dark_mode { &DARK } else { &LIGHT }
+    }
+
     fn new(initial_path: Option<PathBuf>) -> Self {
         let mut state = Self {
             current_probe: None,
+            preview: None,
             error_message: None,
             active_tab: ActiveTab::Overview,
             copied_status: None,
             app_icon: Arc::new(Image::from_bytes(ImageFormat::Png, ICON_PNG.to_vec())),
+            dark_mode: true,
         };
         if let Some(p) = initial_path {
             state.load_file(&p);
@@ -76,6 +86,7 @@ impl AppState {
         self.copied_status = None;
         match probe_file(path) {
             Ok(probe) => {
+                self.preview = build_preview(path, &probe);
                 self.current_probe = Some(probe);
                 self.error_message = None;
             }
@@ -86,34 +97,96 @@ impl AppState {
     }
 }
 
-// Modern web-inspired neutral dark palette (Zinc + White)
-const BG_PAGE: u32 = 0x09090b;
-const BG_CARD: u32 = 0x111114;
-const BG_SUBTLE: u32 = 0x18181b;
-const BG_HOVER: u32 = 0x27272a;
-const BG_CODE: u32 = 0x0c0c0e;
-const BORDER_SUBTLE: u32 = 0x27272a;
-const BORDER_STRONG: u32 = 0x3f3f46;
-const TEXT_WHITE: u32 = 0xffffff;
-const TEXT_PRIMARY: u32 = 0xf4f4f5;
-const TEXT_MUTED: u32 = 0xa1a1aa;
-const TEXT_DIM: u32 = 0x71717a;
-const BTN_PRIMARY_BG: u32 = 0xfafafa;
-const BTN_PRIMARY_HOVER: u32 = 0xe4e4e7;
-const BTN_PRIMARY_TEXT: u32 = 0x09090b;
-const COLOR_SUCCESS: u32 = 0x4ade80;
-const COLOR_ERROR: u32 = 0xf87171;
+#[derive(Clone, Copy)]
+struct Theme {
+    bg_page: u32,
+    bg_card: u32,
+    bg_subtle: u32,
+    bg_hover: u32,
+    bg_code: u32,
+    border_subtle: u32,
+    border_strong: u32,
+    text_white: u32,
+    text_primary: u32,
+    text_muted: u32,
+    text_dim: u32,
+    btn_primary_bg: u32,
+    btn_primary_hover: u32,
+    btn_primary_text: u32,
+    color_success: u32,
+    color_error: u32,
+    error_bg: u32,
+    error_border: u32,
+    accent: u32,
+    video: u32,
+    audio: u32,
+    subtitle: u32,
+    image: u32,
+}
+
+const DARK: Theme = Theme {
+    bg_page: 0x09090b,
+    bg_card: 0x111114,
+    bg_subtle: 0x18181b,
+    bg_hover: 0x27272a,
+    bg_code: 0x0c0c0e,
+    border_subtle: 0x27272a,
+    border_strong: 0x3f3f46,
+    text_white: 0xffffff,
+    text_primary: 0xf4f4f5,
+    text_muted: 0xa1a1aa,
+    text_dim: 0x71717a,
+    btn_primary_bg: 0xfafafa,
+    btn_primary_hover: 0xe4e4e7,
+    btn_primary_text: 0x09090b,
+    color_success: 0x4ade80,
+    color_error: 0xf87171,
+    error_bg: 0x1f1215,
+    error_border: 0x4c1d24,
+    accent: 0x60a5fa,
+    video: 0x60a5fa,
+    audio: 0x4ade80,
+    subtitle: 0xfbbf24,
+    image: 0xc084fc,
+};
+
+const LIGHT: Theme = Theme {
+    bg_page: 0xfafafa,
+    bg_card: 0xffffff,
+    bg_subtle: 0xf4f4f5,
+    bg_hover: 0xe4e4e7,
+    bg_code: 0xf4f4f5,
+    border_subtle: 0xe4e4e7,
+    border_strong: 0xd4d4d8,
+    text_white: 0x09090b,
+    text_primary: 0x18181b,
+    text_muted: 0x52525b,
+    text_dim: 0x71717a,
+    btn_primary_bg: 0x18181b,
+    btn_primary_hover: 0x27272a,
+    btn_primary_text: 0xfafafa,
+    color_success: 0x16a34a,
+    color_error: 0xdc2626,
+    error_bg: 0xfef2f2,
+    error_border: 0xfecaca,
+    accent: 0x2563eb,
+    video: 0x2563eb,
+    audio: 0x16a34a,
+    subtitle: 0xd97706,
+    image: 0x9333ea,
+};
 
 impl Render for AppState {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme();
         let has_probe = self.current_probe.is_some();
 
         div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(BG_PAGE))
-            .text_color(rgb(TEXT_PRIMARY))
+            .bg(rgb(t.bg_page))
+            .text_color(rgb(t.text_primary))
             .id("root-container")
             .on_drop(cx.listener(|this, external_paths: &ExternalPaths, _, cx| {
                 if let Some(path) = external_paths.paths().first() {
@@ -147,12 +220,12 @@ impl Render for AppState {
                                         this.child(
                                             div()
                                                 .p_4()
-                                                .bg(rgb(0x1f1215))
+                                                .bg(rgb(t.error_bg))
                                                 .border_1()
-                                                .border_color(rgb(0x4c1d24))
+                                                .border_color(rgb(t.error_border))
                                                 .rounded_lg()
                                                 .text_sm()
-                                                .text_color(rgb(COLOR_ERROR))
+                                                .text_color(rgb(t.color_error))
                                                 .child(format!("Could not read file: {}", err)),
                                         )
                                     })
@@ -169,6 +242,7 @@ impl Render for AppState {
 
 impl AppState {
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme();
         let has_probe = self.current_probe.is_some();
         let status_msg = self.copied_status;
 
@@ -180,9 +254,9 @@ impl AppState {
             .flex_row()
             .items_center()
             .justify_center()
-            .bg(rgb(BG_PAGE))
+            .bg(rgb(t.bg_page))
             .border_b_1()
-            .border_color(rgb(BORDER_SUBTLE))
+            .border_color(rgb(t.border_subtle))
             .child(
                 div()
                     .w_full()
@@ -197,24 +271,33 @@ impl AppState {
                             .flex_row()
                             .items_center()
                             .gap_3()
-                            .child(img(self.app_icon.clone()).w(px(28.0)).h(px(28.0)))
+                            .min_w(px(0.0))
+                            .child(
+                                img(self.app_icon.clone())
+                                    .flex_shrink_0()
+                                    .w(px(28.0))
+                                    .h(px(28.0)),
+                            )
                             .child(
                                 div()
+                                    .flex_shrink_0()
                                     .text_base()
                                     .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(TEXT_WHITE))
+                                    .text_color(rgb(t.text_white))
                                     .child(APP_NAME),
                             )
                             .child(
                                 div()
+                                    .min_w(px(0.0))
+                                    .truncate()
                                     .px_2()
                                     .py(px(2.0))
-                                    .bg(rgb(BG_SUBTLE))
+                                    .bg(rgb(t.bg_subtle))
                                     .border_1()
-                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .border_color(rgb(t.border_subtle))
                                     .rounded_full()
                                     .text_xs()
-                                    .text_color(rgb(TEXT_MUTED))
+                                    .text_color(rgb(t.text_muted))
                                     .child("Media Inspector"),
                             ),
                     )
@@ -223,33 +306,54 @@ impl AppState {
                             .flex()
                             .flex_row()
                             .items_center()
+                            .flex_shrink_0()
                             .gap_2()
                             .when_some(status_msg, |this, msg| {
                                 this.child(
                                     div()
                                         .mr_2()
                                         .text_xs()
-                                        .text_color(rgb(COLOR_SUCCESS))
+                                        .text_color(rgb(t.color_success))
                                         .child(msg),
                                 )
                             })
+                            .child(
+                                div()
+                                    .px_3()
+                                    .py(px(6.0))
+                                    .bg(rgb(t.bg_subtle))
+                                    .border_1()
+                                    .border_color(rgb(t.border_subtle))
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .hover(|s| s.border_color(rgb(t.border_strong)))
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(t.text_white))
+                                    .id("theme-toggle-btn")
+                                    .child(theme_icon(t, self.dark_mode))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.dark_mode = !this.dark_mode;
+                                        cx.notify();
+                                    })),
+                            )
                             .when(has_probe, |this| {
                                 this.child(
                                     div()
                                         .px_3()
                                         .py(px(6.0))
-                                        .bg(rgb(BG_SUBTLE))
+                                        .bg(rgb(t.bg_subtle))
                                         .border_1()
-                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .border_color(rgb(t.border_subtle))
                                         .rounded_md()
                                         .cursor_pointer()
                                         .hover(|s| {
-                                            s.bg(rgb(BG_HOVER))
-                                                .border_color(rgb(BORDER_STRONG))
+                                            s.bg(rgb(t.bg_hover))
+                                                .border_color(rgb(t.border_strong))
                                         })
                                         .text_sm()
                                         .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(TEXT_WHITE))
+                                        .text_color(rgb(t.text_white))
                                         .id("copy-json-btn")
                                         .child("Copy JSON")
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -271,13 +375,13 @@ impl AppState {
                                 div()
                                     .px_3()
                                     .py(px(6.0))
-                                    .bg(rgb(BTN_PRIMARY_BG))
+                                    .bg(rgb(t.btn_primary_bg))
                                     .rounded_md()
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(rgb(BTN_PRIMARY_HOVER)))
+                                    .hover(|s| s.bg(rgb(t.btn_primary_hover)))
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(BTN_PRIMARY_TEXT))
+                                    .text_color(rgb(t.btn_primary_text))
                                     .id("open-file-btn")
                                     .child("Open File")
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -289,6 +393,7 @@ impl AppState {
     }
 
     fn render_empty_state(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme();
         div()
             .w_full()
             .py_16()
@@ -307,28 +412,27 @@ impl AppState {
                     .justify_center()
                     .border_1()
                     .border_dashed()
-                    .border_color(rgb(BORDER_STRONG))
+                    .border_color(rgb(t.border_strong))
                     .rounded_xl()
-                    .bg(rgb(BG_CARD))
-                    .hover(|s| s.bg(rgb(BG_SUBTLE)).border_color(rgb(TEXT_MUTED)))
+                    .bg(rgb(t.bg_card))
+                    .hover(|s| s.bg(rgb(t.bg_subtle)).border_color(rgb(t.text_muted)))
                     .cursor_pointer()
                     .id("drop-box")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.pick_and_load_file(cx);
                     }))
-                    .child(img(self.app_icon.clone()).w(px(52.0)).h(px(52.0)).mb_4())
                     .child(
                         div()
                             .text_lg()
                             .font_weight(FontWeight::SEMIBOLD)
                             .mb_1()
-                            .text_color(rgb(TEXT_WHITE))
+                            .text_color(rgb(t.text_white))
                             .child("Inspect any media file"),
                     )
                     .child(
                         div()
                             .text_sm()
-                            .text_color(rgb(TEXT_MUTED))
+                            .text_color(rgb(t.text_muted))
                             .mb_6()
                             .child("Drop a video, audio, or image file here — or click to browse"),
                     )
@@ -339,15 +443,15 @@ impl AppState {
                             .flex_wrap()
                             .justify_center()
                             .gap_2()
-                            .child(pill("MP4"))
-                            .child(pill("MKV"))
-                            .child(pill("MOV"))
-                            .child(pill("WebM"))
-                            .child(pill("MP3"))
-                            .child(pill("FLAC"))
-                            .child(pill("WAV"))
-                            .child(pill("OGG"))
-                            .child(pill("Images")),
+                            .child(pill("MP4", t))
+                            .child(pill("MKV", t))
+                            .child(pill("MOV", t))
+                            .child(pill("WebM", t))
+                            .child(pill("MP3", t))
+                            .child(pill("FLAC", t))
+                            .child(pill("WAV", t))
+                            .child(pill("OGG", t))
+                            .child(pill("Images", t)),
                     ),
             )
             .into_any_element()
@@ -375,6 +479,7 @@ impl AppState {
     }
 
     fn render_summary_card(&self, probe: &MediaProbe) -> impl IntoElement {
+        let t = self.theme();
         let video_count = probe
             .streams
             .iter()
@@ -407,9 +512,9 @@ impl AppState {
 
         div()
             .p_6()
-            .bg(rgb(BG_CARD))
+            .bg(rgb(t.bg_card))
             .border_1()
-            .border_color(rgb(BORDER_SUBTLE))
+            .border_color(rgb(t.border_subtle))
             .rounded_xl()
             .flex()
             .flex_col()
@@ -424,45 +529,82 @@ impl AppState {
                     .child(
                         div()
                             .flex_1()
+                            .min_w(px(0.0))
                             .flex()
-                            .flex_col()
-                            .gap_1()
+                            .flex_row()
+                            .items_start()
+                            .gap_4()
+                            .when_some(self.preview.as_ref(), |this, preview| match preview {
+                                Preview::ImageFile(path) => this.child(preview_thumb(
+                                    img(path.clone()).w_full().h_full().object_fit(ObjectFit::Contain), t
+                                )),
+                                Preview::Image(image) => this.child(preview_thumb(
+                                    img(image.clone()).w_full().h_full().object_fit(ObjectFit::Contain), t
+                                )),
+                                Preview::Unavailable => this,
+                            })
                             .child(
                                 div()
-                                    .text_xl()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(TEXT_WHITE))
-                                    .child(probe.file_name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child(probe.human_summary()),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_DIM))
-                                    .child(probe.file_path.clone()),
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .truncate()
+                                            .text_xl()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(rgb(t.text_white))
+                                            .child(probe.file_name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .text_sm()
+                                            .text_color(rgb(t.text_primary))
+                                            .child(probe.human_summary()),
+                                    )
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .truncate()
+                                            .text_xs()
+                                            .text_color(rgb(t.text_dim))
+                                            .child(probe.file_path.clone()),
+                                    ),
                             ),
                     )
                     .child(
                         div()
                             .flex()
                             .flex_row()
+                            .flex_shrink_0()
                             .gap_2()
                             .when(video_count > 0, |this| {
-                                this.child(pill(&pluralize(video_count, "Video")))
+                                this.child(colored_pill(
+                                    &pluralize(video_count, "Video"),
+                                    kind_color(t, StreamKind::Video),
+                                ))
                             })
                             .when(audio_count > 0, |this| {
-                                this.child(pill(&pluralize(audio_count, "Audio")))
+                                this.child(colored_pill(
+                                    &pluralize(audio_count, "Audio"),
+                                    kind_color(t, StreamKind::Audio),
+                                ))
                             })
                             .when(sub_count > 0, |this| {
-                                this.child(pill(&pluralize(sub_count, "Subtitle")))
+                                this.child(colored_pill(
+                                    &pluralize(sub_count, "Subtitle"),
+                                    kind_color(t, StreamKind::Subtitle),
+                                ))
                             })
                             .when(img_count > 0, |this| {
-                                this.child(pill(&pluralize(img_count, "Image")))
+                                this.child(colored_pill(
+                                    &pluralize(img_count, "Image"),
+                                    kind_color(t, StreamKind::Image),
+                                ))
                             }),
                     ),
             )
@@ -471,15 +613,16 @@ impl AppState {
                     .flex()
                     .flex_row()
                     .gap_3()
-                    .child(stat_tile("FORMAT", &probe.short_format()))
-                    .child(stat_tile("FILE SIZE", &format_bytes_short(probe.file_size)))
-                    .child(stat_tile("DURATION", &duration_label))
-                    .child(stat_tile("BITRATE", &bitrate_label))
-                    .child(stat_tile("TRACKS", &probe.streams.len().to_string())),
+                    .child(stat_tile("FORMAT", &probe.short_format(), t))
+                    .child(stat_tile("FILE SIZE", &format_bytes_short(probe.file_size), t))
+                    .child(stat_tile("DURATION", &duration_label, t))
+                    .child(stat_tile("BITRATE", &bitrate_label, t))
+                    .child(stat_tile("TRACKS", &probe.streams.len().to_string(), t)),
             )
     }
 
     fn render_tabs_bar(&self, probe: &MediaProbe, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme();
         let current = self.active_tab;
         let streams_label = format!("Streams ({})", probe.streams.len());
         let meta_label = format!("Metadata ({})", probe.container_tags.len());
@@ -490,9 +633,9 @@ impl AppState {
             .child(
                 div()
                     .p_1()
-                    .bg(rgb(BG_SUBTLE))
+                    .bg(rgb(t.bg_subtle))
                     .border_1()
-                    .border_color(rgb(BORDER_SUBTLE))
+                    .border_color(rgb(t.border_subtle))
                     .rounded_lg()
                     .flex()
                     .flex_row()
@@ -501,6 +644,7 @@ impl AppState {
                         "tab-overview",
                         "Overview",
                         current == ActiveTab::Overview,
+                        t,
                         cx.listener(|this, _, _, cx| {
                             this.active_tab = ActiveTab::Overview;
                             cx.notify();
@@ -510,6 +654,7 @@ impl AppState {
                         "tab-streams",
                         &streams_label,
                         current == ActiveTab::Streams,
+                        t,
                         cx.listener(|this, _, _, cx| {
                             this.active_tab = ActiveTab::Streams;
                             cx.notify();
@@ -519,6 +664,7 @@ impl AppState {
                         "tab-metadata",
                         &meta_label,
                         current == ActiveTab::Metadata,
+                        t,
                         cx.listener(|this, _, _, cx| {
                             this.active_tab = ActiveTab::Metadata;
                             cx.notify();
@@ -528,6 +674,7 @@ impl AppState {
                         "tab-json",
                         "Raw JSON",
                         current == ActiveTab::Json,
+                        t,
                         cx.listener(|this, _, _, cx| {
                             this.active_tab = ActiveTab::Json;
                             cx.notify();
@@ -537,6 +684,7 @@ impl AppState {
     }
 
     fn render_overview_tab(&self, probe: &MediaProbe) -> AnyElement {
+        let t = self.theme();
         let duration_text = match (probe.duration_seconds, &probe.duration_human) {
             (Some(secs), Some(ts)) => format!("{} ({})", format_duration_friendly(secs), ts),
             _ => "Not applicable".to_string(),
@@ -551,19 +699,19 @@ impl AppState {
             .flex_col()
             .gap_4()
             .child(
-                section_card("File & Container Details").child(
+                section_card("File & Container Details", t).child(
                     div()
                         .flex()
                         .flex_col()
-                        .child(key_val_row("Format", &probe.format_long_name, true))
-                        .child(key_val_row("Technical ID", &probe.format_name, true))
-                        .child(key_val_row("File Size", &probe.file_size_human, true))
-                        .child(key_val_row("Duration", &duration_text, true))
-                        .child(key_val_row("Overall Bitrate", &bitrate_text, false)),
+                        .child(key_val_row("Format", &probe.format_long_name, true, t))
+                        .child(key_val_row("Technical ID", &probe.format_name, true, t))
+                        .child(key_val_row("File Size", &probe.file_size_human, true, t))
+                        .child(key_val_row("Duration", &duration_text, true, t))
+                        .child(key_val_row("Overall Bitrate", &bitrate_text, false, t)),
                 ),
             )
             .child(
-                section_card("Tracks & Streams").child(
+                section_card("Tracks & Streams", t).child(
                     div()
                         .flex()
                         .flex_col()
@@ -572,9 +720,9 @@ impl AppState {
                             div()
                                 .px_4()
                                 .py_3()
-                                .bg(rgb(BG_SUBTLE))
+                                .bg(rgb(t.bg_subtle))
                                 .border_1()
-                                .border_color(rgb(BORDER_SUBTLE))
+                                .border_color(rgb(t.border_subtle))
                                 .rounded_lg()
                                 .flex()
                                 .flex_row()
@@ -583,25 +731,36 @@ impl AppState {
                                 .gap_4()
                                 .child(
                                     div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
                                         .flex()
                                         .flex_row()
                                         .items_center()
                                         .gap_3()
-                                        .child(pill(&format!("#{}", s.index + 1)))
-                                        .child(pill(s.stream_type.as_str()))
+                                        .child(pill(&format!("#{}", s.index + 1), t))
+                                        .child(colored_pill(
+                                            s.stream_type.as_str(),
+                                            kind_color(t, s.stream_type),
+                                        ))
                                         .child(
                                             div()
+                                                .min_w(px(0.0))
+                                                .truncate()
                                                 .text_sm()
                                                 .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(rgb(TEXT_WHITE))
+                                                .text_color(rgb(t.text_white))
                                                 .child(s.codec_long_name.clone()),
                                         ),
                                 )
                                 .child(
                                     div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .truncate()
+                                        .text_right()
                                         .text_sm()
                                         .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(TEXT_WHITE))
+                                        .text_color(rgb(t.text_white))
                                         .child(s.human_summary()),
                                 )
                         })),
@@ -611,6 +770,7 @@ impl AppState {
     }
 
     fn render_streams_tab(&self, probe: &MediaProbe) -> AnyElement {
+        let t = self.theme();
         div()
             .flex()
             .flex_col()
@@ -620,9 +780,9 @@ impl AppState {
                 let summary = stream.human_summary();
                 div()
                     .p_5()
-                    .bg(rgb(BG_CARD))
+                    .bg(rgb(t.bg_card))
                     .border_1()
-                    .border_color(rgb(BORDER_SUBTLE))
+                    .border_color(rgb(t.border_subtle))
                     .rounded_xl()
                     .flex()
                     .flex_col()
@@ -638,17 +798,23 @@ impl AppState {
                                     .flex_row()
                                     .items_center()
                                     .gap_2()
-                                    .child(pill(&format!(
-                                        "Track #{} • {}",
-                                        stream.index + 1,
-                                        stream.stream_type.as_str()
-                                    )))
+                                    .child(colored_pill(
+                                        &format!(
+                                            "Track #{} • {}",
+                                            stream.index + 1,
+                                            stream.stream_type.as_str()
+                                        ),
+                                        kind_color(t, stream.stream_type),
+                                    ))
                                     .child(
                                         div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .truncate()
                                             .ml_1()
                                             .text_base()
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(TEXT_WHITE))
+                                            .text_color(rgb(t.text_white))
                                             .child(format!(
                                                 "{} ({})",
                                                 stream.codec_long_name, stream.codec_name
@@ -659,7 +825,7 @@ impl AppState {
                                 this.child(
                                     div()
                                         .text_sm()
-                                        .text_color(rgb(TEXT_MUTED))
+                                        .text_color(rgb(t.text_muted))
                                         .child(summary),
                                 )
                             }),
@@ -670,12 +836,12 @@ impl AppState {
                             .flex_col()
                             .px_4()
                             .py_1()
-                            .bg(rgb(BG_SUBTLE))
+                            .bg(rgb(t.bg_subtle))
                             .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
+                            .border_color(rgb(t.border_subtle))
                             .rounded_lg()
                             .children(stream.properties.iter().enumerate().map(|(i, (k, v))| {
-                                key_val_row(&humanize_key(k), v, i + 1 < total)
+                                key_val_row(&humanize_key(k), v, i + 1 < total, t)
                             })),
                     )
             }))
@@ -683,13 +849,14 @@ impl AppState {
     }
 
     fn render_metadata_tab(&self, probe: &MediaProbe) -> AnyElement {
+        let t = self.theme();
         let total = probe.container_tags.len();
-        section_card("Tags & Metadata")
+        section_card("Tags & Metadata", t)
             .child(if probe.container_tags.is_empty() {
                 div()
                     .py_4()
                     .text_sm()
-                    .text_color(rgb(TEXT_MUTED))
+                    .text_color(rgb(t.text_muted))
                     .child("This file does not contain embedded metadata tags.")
                     .into_any_element()
             } else {
@@ -697,7 +864,7 @@ impl AppState {
                     .flex()
                     .flex_col()
                     .children(probe.container_tags.iter().enumerate().map(|(i, (k, v))| {
-                        key_val_row(&humanize_key(k), v, i + 1 < total)
+                        key_val_row(&humanize_key(k), v, i + 1 < total, t)
                     }))
                     .into_any_element()
             })
@@ -705,18 +872,19 @@ impl AppState {
     }
 
     fn render_json_tab(&self, probe: &MediaProbe) -> AnyElement {
+        let t = self.theme();
         let json_str = serde_json::to_string_pretty(probe).unwrap_or_else(|_| "{}".to_string());
 
-        section_card("JSON Output")
+        section_card("JSON Output", t)
             .child(
                 div()
                     .p_4()
-                    .bg(rgb(BG_CODE))
+                    .bg(rgb(t.bg_code))
                     .border_1()
-                    .border_color(rgb(BORDER_SUBTLE))
+                    .border_color(rgb(t.border_subtle))
                     .rounded_lg()
                     .text_xs()
-                    .text_color(rgb(TEXT_PRIMARY))
+                    .text_color(rgb(t.text_primary))
                     .child(json_str),
             )
             .into_any_element()
@@ -780,53 +948,130 @@ pub fn humanize_key(key: &str) -> String {
     out
 }
 
-fn section_card(title: &str) -> gpui::Div {
+/// Sun in dark mode (switch to light), crescent moon in light mode.
+fn theme_icon(t: &Theme, dark: bool) -> AnyElement {
+    let frame = div().relative().w(px(14.0)).h(px(14.0));
+    if dark {
+        let color = rgb(t.text_white);
+        frame
+            .child(
+                div()
+                    .absolute()
+                    .top(px(4.0))
+                    .left(px(4.0))
+                    .w(px(6.0))
+                    .h(px(6.0))
+                    .rounded_full()
+                    .bg(color),
+            )
+            .child(div().absolute().top(px(0.0)).left(px(6.0)).w(px(2.0)).h(px(3.0)).rounded_full().bg(color))
+            .child(div().absolute().bottom(px(0.0)).left(px(6.0)).w(px(2.0)).h(px(3.0)).rounded_full().bg(color))
+            .child(div().absolute().left(px(0.0)).top(px(6.0)).w(px(3.0)).h(px(2.0)).rounded_full().bg(color))
+            .child(div().absolute().right(px(0.0)).top(px(6.0)).w(px(3.0)).h(px(2.0)).rounded_full().bg(color))
+            .into_any_element()
+    } else {
+        frame
+            .child(
+                div()
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(0.0))
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .rounded_full()
+                    .bg(rgb(t.text_white)),
+            )
+            .child(
+                // Bite out of the disc; must match the button background (no bg change on hover).
+                div()
+                    .absolute()
+                    .top(px(-2.0))
+                    .left(px(4.0))
+                    .w(px(13.0))
+                    .h(px(13.0))
+                    .rounded_full()
+                    .bg(rgb(t.bg_subtle)),
+            )
+            .into_any_element()
+    }
+}
+
+fn preview_thumb(content: impl IntoElement, t: &Theme) -> impl IntoElement {
+    div()
+        .flex_shrink_0()
+        .w(px(112.0))
+        .h(px(72.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(rgb(t.bg_subtle))
+        .border_1()
+        .border_color(rgb(t.border_subtle))
+        .rounded_lg()
+        .overflow_hidden()
+        .child(content)
+}
+
+fn section_card(title: &str, t: &Theme) -> gpui::Div {
     div()
         .p_5()
-        .bg(rgb(BG_CARD))
+        .bg(rgb(t.bg_card))
         .border_1()
-        .border_color(rgb(BORDER_SUBTLE))
+        .border_color(rgb(t.border_subtle))
         .rounded_xl()
         .flex()
         .flex_col()
         .gap_3()
         .child(
             div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(TEXT_WHITE))
-                .child(title.to_string()),
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(rgb(t.accent)))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(t.text_white))
+                        .child(title.to_string()),
+                ),
         )
 }
 
-fn stat_tile(label: &str, value: &str) -> impl IntoElement {
+fn stat_tile(label: &str, value: &str, t: &Theme) -> impl IntoElement {
     div()
         .flex_1()
+        .min_w(px(0.0))
         .p_3()
-        .bg(rgb(BG_SUBTLE))
+        .bg(rgb(t.bg_subtle))
         .border_1()
-        .border_color(rgb(BORDER_SUBTLE))
+        .border_color(rgb(t.border_subtle))
         .rounded_lg()
         .flex()
         .flex_col()
         .gap_1()
         .child(
             div()
+                .w_full()
+                .truncate()
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(TEXT_DIM))
+                .text_color(rgb(t.text_dim))
                 .child(label.to_string()),
         )
         .child(
             div()
+                .w_full()
+                .truncate()
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(TEXT_WHITE))
+                .text_color(rgb(t.text_white))
                 .child(value.to_string()),
         )
 }
 
-fn key_val_row(key: &str, value: &str, border_bottom: bool) -> impl IntoElement {
+fn key_val_row(key: &str, value: &str, border_bottom: bool, t: &Theme) -> impl IntoElement {
     let row = div()
         .flex()
         .flex_row()
@@ -835,39 +1080,76 @@ fn key_val_row(key: &str, value: &str, border_bottom: bool) -> impl IntoElement 
         .gap_4()
         .py(px(10.0))
         .px_2()
-        .hover(|s| s.bg(rgb(BG_HOVER)))
+        .hover(|s| s.bg(rgb(t.bg_hover)))
         .child(
             div()
+                .flex_shrink_0()
+                .max_w(px(240.0))
+                .truncate()
                 .text_sm()
-                .text_color(rgb(TEXT_MUTED))
+                .text_color(rgb(t.text_muted))
                 .child(key.to_string()),
         )
         .child(
             div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_right()
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(TEXT_WHITE))
+                .text_color(rgb(t.text_white))
                 .child(value.to_string()),
         );
 
     if border_bottom {
-        row.border_b_1().border_color(rgb(BORDER_SUBTLE))
+        row.border_b_1().border_color(rgb(t.border_subtle))
     } else {
         row
     }
 }
 
-fn pill(text: &str) -> impl IntoElement {
+fn pill(text: &str, t: &Theme) -> impl IntoElement {
     div()
+        .flex_shrink_0()
         .px(px(10.0))
         .py(px(3.0))
         .rounded_full()
-        .bg(rgb(BG_SUBTLE))
+        .bg(rgb(t.bg_subtle))
         .border_1()
-        .border_color(rgb(BORDER_STRONG))
+        .border_color(rgb(t.border_strong))
         .text_xs()
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(TEXT_WHITE))
+        .text_color(rgb(t.text_white))
+        .child(text.to_string())
+}
+
+/// Packs a color and alpha into gpui's `rgba(0xRRGGBBAA)` format.
+fn tint(color: u32, alpha: u8) -> u32 {
+    (color << 8) | alpha as u32
+}
+
+fn kind_color(t: &Theme, kind: StreamKind) -> u32 {
+    match kind {
+        StreamKind::Video => t.video,
+        StreamKind::Audio => t.audio,
+        StreamKind::Subtitle => t.subtitle,
+        StreamKind::Image => t.image,
+        _ => t.text_muted,
+    }
+}
+
+fn colored_pill(text: &str, color: u32) -> impl IntoElement {
+    div()
+        .flex_shrink_0()
+        .px(px(10.0))
+        .py(px(3.0))
+        .rounded_full()
+        .bg(rgba(tint(color, 0x22)))
+        .border_1()
+        .border_color(rgba(tint(color, 0x55)))
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(color))
         .child(text.to_string())
 }
 
@@ -875,22 +1157,23 @@ fn tab_button(
     id_str: &'static str,
     label: &str,
     is_active: bool,
+    t: &Theme,
     on_click_handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let (bg_c, text_c) = if is_active {
-        (BG_HOVER, TEXT_WHITE)
+        (rgba(tint(t.accent, 0x1f)), rgb(t.accent))
     } else {
-        (BG_SUBTLE, TEXT_MUTED)
+        (rgb(t.bg_subtle), rgb(t.text_muted))
     };
 
     div()
         .px_4()
         .py(px(6.0))
-        .bg(rgb(bg_c))
-        .text_color(rgb(text_c))
+        .bg(bg_c)
+        .text_color(text_c)
         .rounded_md()
         .cursor_pointer()
-        .hover(|s| s.text_color(rgb(TEXT_WHITE)))
+        .hover(|s| s.text_color(rgb(t.text_white)))
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
         .id(id_str)
