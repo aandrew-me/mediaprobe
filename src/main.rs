@@ -502,14 +502,9 @@ impl AppState {
             .filter(|s| s.stream_type == StreamKind::Image)
             .count();
 
-        let duration_label = probe
-            .duration_seconds
-            .map(format_duration_friendly)
-            .unwrap_or_else(|| "—".to_string());
-        let bitrate_label = probe
-            .overall_bitrate_kbps
-            .map(format_bitrate_human)
-            .unwrap_or_else(|| "—".to_string());
+        // Duration and bitrate do not exist for still images (or some containers): omit them.
+        let duration_label = probe.duration_seconds.map(format_duration_friendly);
+        let bitrate_label = probe.overall_bitrate_kbps.map(format_bitrate_human);
 
         div()
             .p_6()
@@ -616,8 +611,12 @@ impl AppState {
                     .gap_3()
                     .child(stat_tile("FORMAT", &probe.short_format(), t))
                     .child(stat_tile("FILE SIZE", &format_bytes_short(probe.file_size), t))
-                    .child(stat_tile("DURATION", &duration_label, t))
-                    .child(stat_tile("BITRATE", &bitrate_label, t))
+                    .when_some(duration_label, |this, label| {
+                        this.child(stat_tile("DURATION", &label, t))
+                    })
+                    .when_some(bitrate_label, |this, label| {
+                        this.child(stat_tile("BITRATE", &label, t))
+                    })
                     .child(stat_tile("TRACKS", &probe.streams.len().to_string(), t)),
             )
     }
@@ -686,14 +685,22 @@ impl AppState {
 
     fn render_overview_tab(&self, probe: &MediaProbe) -> AnyElement {
         let t = self.theme();
-        let duration_text = match (probe.duration_seconds, &probe.duration_human) {
-            (Some(secs), Some(ts)) => format!("{} ({})", format_duration_friendly(secs), ts),
-            _ => "Not applicable".to_string(),
-        };
-        let bitrate_text = probe
-            .overall_bitrate_kbps
-            .map(format_bitrate_human)
-            .unwrap_or_else(|| "Not applicable".to_string());
+        let mut details: Vec<(&str, String)> = vec![
+            ("Format", probe.format_long_name.clone()),
+            ("Technical ID", probe.format_name.clone()),
+            ("File Size", probe.file_size_human.clone()),
+        ];
+        if let Some(secs) = probe.duration_seconds {
+            let duration_text = match &probe.duration_human {
+                Some(ts) => format!("{} ({})", format_duration_friendly(secs), ts),
+                None => format_duration_friendly(secs),
+            };
+            details.push(("Duration", duration_text));
+        }
+        if let Some(kbps) = probe.overall_bitrate_kbps {
+            details.push(("Overall Bitrate", format_bitrate_human(kbps)));
+        }
+        let detail_count = details.len();
 
         div()
             .flex()
@@ -704,11 +711,9 @@ impl AppState {
                     div()
                         .flex()
                         .flex_col()
-                        .child(key_val_row("Format", &probe.format_long_name, true, t))
-                        .child(key_val_row("Technical ID", &probe.format_name, true, t))
-                        .child(key_val_row("File Size", &probe.file_size_human, true, t))
-                        .child(key_val_row("Duration", &duration_text, true, t))
-                        .child(key_val_row("Overall Bitrate", &bitrate_text, false, t)),
+                        .children(details.into_iter().enumerate().map(|(i, (k, v))| {
+                            key_val_row(k, &v, i + 1 < detail_count, t)
+                        })),
                 ),
             )
             .child(

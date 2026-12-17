@@ -37,34 +37,115 @@ pub fn build_preview(path: &Path, probe: &MediaProbe) -> Option<Preview> {
 fn video_thumbnail_png(path: &Path) -> Result<Vec<u8>, String> {
     #[cfg(windows)]
     {
+        // The shell thumbnails every codec Windows knows about, not just H.264.
         if let Ok(png) = windows_thumbnail::thumbnail_png(path) {
             return Ok(png);
         }
     }
-    ffmpeg_thumbnail_png(path)
+    h264_mp4_thumbnail_png(path)
 }
 
-fn ffmpeg_thumbnail_png(path: &Path) -> Result<Vec<u8>, String> {
-    use std::process::Command;
+/// Decodes the first frame of an H.264 track in an MP4/MOV container, in pure Rust.
+fn h264_mp4_thumbnail_png(path: &Path) -> Result<Vec<u8>, String> {
+    use mp4::Mp4Reader;
+    use rust_h264::decoder::OrderedDecoder;
+    use rust_h264::nal::parse_avcc;
+    use std::fs::File;
+    use std::io::BufReader;
 
-    let mut cmd = Command::new("ffmpeg");
-    cmd.args(["-v", "error", "-ss", "0", "-i"])
-        .arg(path)
-        .args(["-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
+    let mut mp4 =
+        Mp4Reader::read_header(BufReader::new(file), size).map_err(|e| e.to_string())?;
+
+    let (track_id, avcc) = {
+        let mut found = None;
+        for (id, track) in mp4.tracks() {
+            if let Some(avc1) = &track.trak.mdia.minf.stbl.stsd.avc1 {
+                found = Some((*id, avc1.avcc.clone()));
+                break;
+            }
+        }
+        found.ok_or_else(|| "no H.264 video track".to_string())?
+    };
+
+    let length_size = (avcc.length_size_minus_one & 3) as usize + 1;
+    let mut decoder = OrderedDecoder::new();
+
+    // SPS/PPS live in the avcC box, not in the samples.
+    let mut header = Vec::new();
+    for sps in &avcc.sequence_parameter_sets {
+        push_nal(&mut header, &sps.bytes, length_size);
+    }
+    for pps in &avcc.picture_parameter_sets {
+        push_nal(&mut header, &pps.bytes, length_size);
+    }
+    for nal in parse_avcc(&header, length_size) {
+        let _ = decoder.decode_nal(&nal);
     }
 
-    let output = cmd.output().map_err(|e| format!("ffmpeg error: {e}"))?;
-    if !output.status.success() || output.stdout.is_empty() {
-        return Err(format!(
-            "ffmpeg failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+    // Decode order puts the first key frame first; 60 samples is plenty for a preview
+    // and keeps pathological files cheap.
+    let count = mp4.sample_count(track_id).map_err(|e| e.to_string())?;
+    for i in 1..=count.min(60) {
+        let sample = match mp4.read_sample(track_id, i) {
+            Ok(Some(sample)) => sample,
+            _ => continue,
+        };
+        for nal in parse_avcc(&sample.bytes, length_size) {
+            if let Ok(frames) = decoder.decode_nal(&nal) {
+                if let Some(frame) = frames.into_iter().next() {
+                    return frame_png(frame);
+                }
+            }
+        }
     }
-    Ok(output.stdout)
+    if let Some(frame) = decoder.flush().into_iter().next() {
+        return frame_png(frame);
+    }
+    Err("could not decode a video frame".to_string())
+}
+
+fn push_nal(buf: &mut Vec<u8>, nal: &[u8], length_size: usize) {
+    let len = nal.len();
+    for shift in (0..length_size).rev() {
+        buf.push((len >> (8 * shift)) as u8);
+    }
+    buf.extend_from_slice(nal);
+}
+
+fn frame_png(frame: rust_h264::decoder::Frame) -> Result<Vec<u8>, String> {
+    let (rgba, w, h) = frame_rgba(&frame);
+    encode_png(&rgba, w, h)
+}
+
+fn frame_rgba(frame: &rust_h264::decoder::Frame) -> (Vec<u8>, u32, u32) {
+    let (w, h) = (frame.width as usize, frame.height as usize);
+    let (cw, ch) = (frame.chroma_width() as usize, frame.chroma_height() as usize);
+    let max = if frame.bit_depth > 8 { 1023.0 } else { 255.0 };
+    let mut rgba = vec![0u8; w * h * 4];
+
+    for y in 0..h {
+        let cy = (y * ch / h).min(ch.saturating_sub(1));
+        for x in 0..w {
+            let cx = (x * cw / w).min(cw.saturating_sub(1));
+            let yy = frame.sample(&frame.y, y * w + x) as f32 / max * 255.0;
+            let u = (frame.sample(&frame.u, cy * cw + cx) as f32 / max - 0.5) * 255.0;
+            let v = (frame.sample(&frame.v, cy * cw + cx) as f32 / max - 0.5) * 255.0;
+
+            // H.264 is usually limited (TV) range: expand to full range, then BT.601.
+            let yl = ((yy - 16.0) * 255.0 / 219.0).clamp(0.0, 255.0);
+            let u = u * 255.0 / 224.0;
+            let v = v * 255.0 / 224.0;
+
+            let i = (y * w + x) * 4;
+            rgba[i] = (yl + 1.402 * v).clamp(0.0, 255.0) as u8;
+            rgba[i + 1] = (yl - 0.344136 * u - 0.714136 * v).clamp(0.0, 255.0) as u8;
+            rgba[i + 2] = (yl + 1.772 * u).clamp(0.0, 255.0) as u8;
+            rgba[i + 3] = 255;
+        }
+    }
+    (rgba, w as u32, h as u32)
 }
 
 fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
@@ -75,6 +156,35 @@ fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
         .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
         .map_err(|e| e.to_string())?;
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::frame_rgba;
+    use rust_h264::decoder::{ChromaFormat, Frame};
+
+    fn gray_frame(luma: u8) -> Frame {
+        Frame {
+            width: 2,
+            height: 2,
+            y: vec![luma; 4],
+            u: vec![128],
+            v: vec![128],
+            pic_order_cnt: 0,
+            chroma_format: ChromaFormat::Yuv420,
+            bit_depth: 8,
+        }
+    }
+
+    #[test]
+    fn limited_range_gray_to_rgba() {
+        let (white, w, h) = frame_rgba(&gray_frame(235));
+        assert_eq!((w, h), (2, 2));
+        assert!(white.chunks_exact(4).all(|p| p[0] > 250 && p[1] > 250 && p[2] > 250));
+
+        let (black, _, _) = frame_rgba(&gray_frame(16));
+        assert!(black.chunks_exact(4).all(|p| p[0] < 5 && p[1] < 5 && p[2] < 5));
+    }
 }
 
 #[cfg(windows)]
@@ -187,4 +297,3 @@ mod windows_thumbnail {
         encode_png(&pixels, width as u32, height as u32)
     }
 }
-
