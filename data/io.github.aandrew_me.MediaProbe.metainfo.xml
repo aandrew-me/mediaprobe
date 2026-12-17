@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.aandrew_me.MediaProbe</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>MediaProbe</name>
+  <summary>Inspect multimedia files</summary>
+  <description>
+    <p>
+      MediaProbe is a standalone desktop application for inspecting multimedia files.
+      It demuxes and inspects files natively in Rust with zero external binary dependencies.
+    </p>
+    <p>Features:</p>
+    <ul>
+      <li>Overview with a plain-English media summary and format, size, duration, bitrate and track tiles</li>
+      <li>Per-stream details such as resolution, aspect ratio, frame rate, sample rate, channel layout and bit depth</li>
+      <li>Embedded container metadata and a raw JSON view with one-click copy</li>
+      <li>Drag and drop, file dialog or command line opening</li>
+      <li>Light and dark themes</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.aandrew_me.MediaProbe.desktop</launchable>
+  <url type="homepage">https://github.com/aandrew-me/mediaprobe</url>
+  <url type="bugtracker">https://github.com/aandrew-me/mediaprobe/issues</url>
+  <developer id="io.github.aandrew_me">
+    <name>aandrew-me</name>
+  </developer>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/aandrew-me/mediaprobe/main/data/screenshot.png</image>
+      <caption>Inspecting a video file</caption>
+    </screenshot>
+  </screenshots>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Utility</category>
+  </categories>
+  <keywords>
+    <keyword>media</keyword>
+    <keyword>probe</keyword>
+    <keyword>codec</keyword>
+    <keyword>metadata</keyword>
+    <keyword>video</keyword>
+    <keyword>audio</keyword>
+  </keywords>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.1" date="2026-11-25"/>
+  </releases>
+</component>

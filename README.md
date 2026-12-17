@@ -49,3 +49,7 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\uninstall.ps1
 cargo test
 cargo build --release
 ```
+
+## License
+
+MediaProbe is licensed under the [GPL-3.0-or-later](LICENSE).
